@@ -42,6 +42,56 @@ def normalisasi_nik(value):
     return "".join(ch for ch in str(value or "") if ch.isdigit())
 
 
+EKSTENSI_DOKUMEN = ("jpg", "jpeg", "png", "gif", "webp", "pdf")
+MAKS_UKURAN_NPWP = 5 * 1024 * 1024
+
+
+def validasi_npwp(value):
+    """Validasi format NPWP; return (npwp_digit, pesan_error).
+
+    Diterima:
+    - NPWP 15 digit format lama (XX.XXX.XXX.X-XXX.XXX), atau
+    - NPWP 16 digit hasil konversi format lama (diawali angka 0).
+    NIK KTP (16 digit diawali kode provinsi 1-9) ditolak — isian ini meminta
+    NPWP instansi/perusahaan, bukan NIK.
+    """
+    digit = normalisasi_nik(value)
+    if not digit:
+        return "", "NPWP wajib diisi."
+    if len(digit) == 16:
+        if digit[0] != "0":
+            return digit, (
+                "Nomor 16 digit ini berformat NIK KTP, bukan NPWP. Masukkan NPWP "
+                "15 digit (XX.XXX.XXX.X-XXX.XXX) atau NPWP 16 digit yang diawali 0."
+            )
+        inti = digit[1:]
+    elif len(digit) == 15:
+        inti = digit
+    else:
+        return digit, (
+            f"NPWP harus 15 digit (format XX.XXX.XXX.X-XXX.XXX) atau 16 digit "
+            f"diawali 0 — yang diisi {len(digit)} digit."
+        )
+    jenis, nomor_urut, kode_kpp = inti[:2], inti[2:8], inti[9:12]
+    if len(set(inti)) == 1 or inti in ("012345678901234", "123456789012345"):
+        return digit, "NPWP tidak valid — jangan mengisi angka asal/berurutan."
+    if jenis[0] != "0" or jenis == "00":
+        return digit, "NPWP tidak valid — 2 digit pertama (kode jenis wajib pajak) harus 01–09."
+    if nomor_urut == "000000":
+        return digit, "NPWP tidak valid — nomor urut wajib pajak tidak boleh 000000."
+    if kode_kpp == "000":
+        return digit, "NPWP tidak valid — kode KPP (digit ke-10 s.d. 12) tidak boleh 000."
+    return digit, ""
+
+
+def format_npwp(value):
+    """Tampilkan NPWP 15 digit sebagai XX.XXX.XXX.X-XXX.XXX."""
+    d = normalisasi_nik(value)
+    if len(d) == 15:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}.{d[8]}-{d[9:12]}.{d[12:]}"
+    return value or ""
+
+
 def cek_blacklist_nik(nik_list):
     """Return daftar entri DaftarHitam aktif yang NIK-nya cocok."""
     targets = {normalisasi_nik(n) for n in nik_list if normalisasi_nik(n)}
@@ -150,7 +200,7 @@ def kumpulkan_pendamping(post, files, jumlah, cadangan=None):
             errors.append(f"Pendamping {i}: dokumen identitas wajib diunggah.")
             continue
         ekstensi = (upload.name or "").rsplit(".", 1)[-1].lower() if "." in (upload.name or "") else ""
-        if ekstensi not in ("jpg", "jpeg", "png", "gif", "webp", "pdf"):
+        if ekstensi not in EKSTENSI_DOKUMEN:
             errors.append(
                 f"Pendamping {i}: dokumen identitas harus berupa PDF atau gambar."
             )
@@ -240,13 +290,62 @@ def berkas_pendamping_kadang(request, jumlah):
 
 def bersihkan_berkas_pendamping(request):
     """Hapus berkas sementara — dipanggil setelah pengajuan tersimpan."""
-    for info in (request.session.get("berkas_pendamping") or {}).values():
+    daftar = list((request.session.get("berkas_pendamping") or {}).values())
+    if request.session.get("berkas_npwp"):
+        daftar.append(request.session["berkas_npwp"])
+    for info in daftar:
         try:
             if default_storage.exists(info["path"]):
                 default_storage.delete(info["path"])
         except OSError:
             continue
     request.session.pop("berkas_pendamping", None)
+    request.session.pop("berkas_npwp", None)
+
+
+# ---------- Dokumen NPWP PIC (penyimpanan sementara, sama seperti pendamping) ----------
+
+def simpan_berkas_npwp(request):
+    """Simpan sementara unggahan dokumen NPWP (bila ada) agar tidak hilang saat
+    form dirender ulang. Return nama berkas yang tersimpan ("" bila tidak ada)."""
+    upload = request.FILES.get("pic_npwp_file")
+    if upload:
+        nama = f"npwp_{_nama_berkas_bersih(upload.name)}"
+        path = default_storage.save(f"{_dir_berkas(request)}/{nama}", upload)
+        request.session["berkas_npwp"] = {"path": path, "nama": upload.name}
+    return nama_berkas_npwp(request)
+
+
+def nama_berkas_npwp(request):
+    info = request.session.get("berkas_npwp")
+    if info and default_storage.exists(info["path"]):
+        return info["nama"]
+    return ""
+
+
+def ambil_berkas_npwp(request):
+    """Berkas NPWP dari unggahan baru, atau dari penyimpanan sementara."""
+    upload = request.FILES.get("pic_npwp_file")
+    if upload:
+        return upload
+    info = request.session.get("berkas_npwp")
+    if not info or not default_storage.exists(info["path"]):
+        return None
+    with default_storage.open(info["path"]) as handle:
+        return ContentFile(handle.read(), name=info["nama"])
+
+
+def validasi_berkas_npwp(upload, sudah_ada=False):
+    """Return pesan error untuk dokumen NPWP ("" bila valid)."""
+    if not upload:
+        return "" if sudah_ada else "Dokumen NPWP wajib diunggah (PDF atau gambar)."
+    nama = upload.name or ""
+    ekstensi = nama.rsplit(".", 1)[-1].lower() if "." in nama else ""
+    if ekstensi not in EKSTENSI_DOKUMEN:
+        return "Dokumen NPWP harus berupa PDF atau gambar (JPG/PNG/GIF/WEBP)."
+    if (upload.size or 0) > MAKS_UKURAN_NPWP:
+        return "Ukuran dokumen NPWP maksimal 5 MB."
+    return ""
 
 
 def buang_berkas_pendamping_lama():

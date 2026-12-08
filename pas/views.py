@@ -38,6 +38,10 @@ from .services import (
     simpan_berkas_pendamping,
     simpan_pendamping,
     bersihkan_berkas_pendamping,
+    ambil_berkas_npwp,
+    nama_berkas_npwp,
+    simpan_berkas_npwp,
+    validasi_berkas_npwp,
 )
 
 logger = logging.getLogger(__name__)
@@ -216,7 +220,20 @@ def _konteks_pendamping(request, jumlah=None):
             for i in range(1, jumlah + 1)
         ],
         "pendamping_files": daftar_berkas_pendamping(request),
+        "npwp_file": nama_berkas_npwp(request),
     }
+
+
+def _cek_dokumen_npwp(request, errors, fokus_field, pengajuan=None):
+    """Ambil & validasi dokumen NPWP; tambahkan error/fokus bila tidak valid."""
+    berkas = ambil_berkas_npwp(request)
+    sudah_ada = bool(pengajuan and pengajuan.pic_npwp_file)
+    error = validasi_berkas_npwp(berkas, sudah_ada=sudah_ada)
+    if error:
+        errors.append(error)
+        if "pic_npwp_file" not in fokus_field:
+            fokus_field.append("pic_npwp_file")
+    return berkas
 
 
 def _pesan_error_form(form):
@@ -239,6 +256,7 @@ def _isi_form_konteks(form, user, **extra):
         "pendamping_names": extra.get("pendamping_names", []),
         "pendamping_niks": extra.get("pendamping_niks", []),
         "pendamping_files": extra.get("pendamping_files", {}),
+        "npwp_file": extra.get("npwp_file", ""),
         "fokus_field": extra.get("fokus_field", []),
         "publik": user is None,
         "form_errors": extra.get("form_errors", []),
@@ -267,6 +285,7 @@ def buat_pengajuan(request):
         # Simpan unggahan identitas sementara: browser tidak mengirim ulang
         # berkas saat form dirender kembali (mis. NIK kena daftar hitam).
         simpan_berkas_pendamping(request, jumlah)
+        simpan_berkas_npwp(request)
         form = PengajuanForm(request.POST, user=user)
         if form.is_valid():
             jumlah = form.cleaned_data.get("jumlah_pendamping") or jumlah
@@ -289,6 +308,7 @@ def buat_pengajuan(request):
                     "",
                     new_value=daftar,
                 )
+            berkas_npwp = _cek_dokumen_npwp(request, errors, fokus_field)
             if errors:
                 return render(
                     request,
@@ -311,6 +331,7 @@ def buat_pengajuan(request):
             if user is not None:
                 pengajuan.pemohon_instansi = user.instansi or pengajuan.pemohon_instansi
             pengajuan.status = Pengajuan.Status.DRAFT
+            pengajuan.pic_npwp_file = berkas_npwp
             pengajuan.simpan_snapshot_tarif()
             errors = []
             try:
@@ -402,6 +423,7 @@ def edit_pengajuan(request, pk):
     if request.method == "POST":
         jumlah = _jumlah_pendamping(request.POST)
         simpan_berkas_pendamping(request, jumlah)
+        simpan_berkas_npwp(request)
         form = PengajuanForm(request.POST, instance=pengajuan, user=request.user)
         if form.is_valid():
             jumlah = form.cleaned_data.get("jumlah_pendamping") or jumlah
@@ -416,6 +438,7 @@ def edit_pengajuan(request, pk):
             if pukul:
                 pesan, fokus_field = pesan_blacklist(pukul)
                 errors.extend(pesan)
+            berkas_npwp = _cek_dokumen_npwp(request, errors, fokus_field, pengajuan)
             if errors:
                 return render(
                     request,
@@ -433,6 +456,8 @@ def edit_pengajuan(request, pk):
             pengajuan.pemohon_nama = pengajuan.pic_nama
             pengajuan.pemohon_no_hp = pengajuan.pic_no_hp
             pengajuan.pemohon_email = pengajuan.pic_email or ""
+            if berkas_npwp:
+                pengajuan.pic_npwp_file = berkas_npwp
             pengajuan.simpan_snapshot_tarif()
             pengajuan.save()
             simpan_pendamping(pengajuan, data)
@@ -460,6 +485,7 @@ def edit_pengajuan(request, pk):
         "pendamping_names": list(pengajuan.pendamping.values_list("nama", flat=True)),
         "pendamping_niks": list(pengajuan.pendamping.values_list("nik", flat=True)),
         "pendamping_files": daftar_berkas_pendamping(request),
+        "npwp_file": nama_berkas_npwp(request),
     }
     if request.method == "POST":
         konteks = _konteks_pendamping(request)

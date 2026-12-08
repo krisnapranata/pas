@@ -44,7 +44,10 @@ def _form_payload(layanan, **extra):
         "pic_nama": "Andi PIC",
         "pic_jabatan": "Manajer",
         "pic_nomor_identitas": "3175000000000099",
-        "pic_npwp": "012345678901234",
+        "pic_npwp": "01.123.456.7-407.000",
+        "pic_npwp_file": SimpleUploadedFile(
+            "npwp.pdf", b"%PDF-1.4 npwp", content_type="application/pdf"
+        ),
         "pic_no_hp": "08111111111",
         "pic_email": "andi@example.com",
         "pendamping_nama_1": "Rina Pendamping",
@@ -117,6 +120,52 @@ class PengajuanBaruTests(TestCase):
         pd = pengajuan.pendamping.get()
         self.assertEqual(pd.nik, "3175000000000088")
         self.assertEqual(pd.nama, "Rina Pendamping")
+        self.assertEqual(pengajuan.pic_npwp, "011234567407000")
+        self.assertTrue(pengajuan.pic_npwp_file.name.startswith("pengajuan/npwp/"))
+
+    def _post_dengan_ktp(self, **extra):
+        self._setuju_batasan()
+        payload = _form_payload(self.layanan, **extra)
+        payload["pendamping_file_1"] = SimpleUploadedFile(
+            "ktp.jpg", _png_bytes(), content_type="image/jpeg"
+        )
+        return self.client.post(self.url, payload)
+
+    def test_npwp_berformat_nik_ditolak(self):
+        resp = self._post_dengan_ktp(pic_npwp="3175000000000099")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "berformat NIK KTP")
+        self.assertFalse(Pengajuan.objects.exists())
+
+    def test_npwp_nik_lain_juga_ditolak(self):
+        resp = self._post_dengan_ktp(pic_npwp="3273010101900001")
+        self.assertContains(resp, "berformat NIK KTP")
+        self.assertFalse(Pengajuan.objects.exists())
+
+    def test_npwp_asal_atau_panjang_salah_ditolak(self):
+        for npwp in ("111111111111111", "12345", "000000000000000", "012345678901234"):
+            resp = self._post_dengan_ktp(pic_npwp=npwp)
+            self.assertEqual(resp.status_code, 200, npwp)
+            self.assertIn("pic_npwp", _fokus_field(resp.content.decode()), npwp)
+        self.assertFalse(Pengajuan.objects.exists())
+
+    def test_npwp_16_digit_diawali_nol_diterima(self):
+        resp = self._post_dengan_ktp(pic_npwp="0011234567407000")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(Pengajuan.objects.get().pic_npwp, "0011234567407000")
+
+    def test_dokumen_npwp_wajib(self):
+        self._setuju_batasan()
+        payload = _form_payload(self.layanan)
+        payload.pop("pic_npwp_file")
+        payload["pendamping_file_1"] = SimpleUploadedFile(
+            "ktp.jpg", _png_bytes(), content_type="image/jpeg"
+        )
+        resp = self.client.post(self.url, payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Dokumen NPWP wajib diunggah")
+        self.assertIn("pic_npwp_file", _fokus_field(resp.content.decode()))
+        self.assertFalse(Pengajuan.objects.exists())
 
     def test_nik_blacklist_ditolak_dan_tidak_disimpan(self):
         DaftarHitam.objects.create(

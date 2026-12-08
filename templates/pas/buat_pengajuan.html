@@ -76,6 +76,7 @@
                             <label class="form-label">NPWP <span class="text-danger">*</span></label>
                             {{ form.pic_npwp }}
                             {{ form.pic_npwp.errors }}
+                            <div class="form-text">15 digit (XX.XXX.XXX.X-XXX.XXX) atau 16 digit diawali 0. Bukan NIK KTP.</div>
                         </div>
                         <div class="col-md-3">
                             <label class="form-label">No. HP <span class="text-danger">*</span></label>
@@ -86,6 +87,16 @@
                             <label class="form-label">Email</label>
                             {{ form.pic_email }}
                             {{ form.pic_email.errors }}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Dokumen NPWP (PDF / Gambar){% if not pengajuan.pic_npwp_file %} <span class="text-danger">*</span>{% endif %}</label>
+                            <input type="file" name="pic_npwp_file" id="id_pic_npwp_file" class="form-control" accept=".jpg,.jpeg,.png,.gif,.webp,.pdf">
+                            {% if npwp_file %}
+                            <div class="small text-success mt-1">&#10004; {{ npwp_file }} sudah tersimpan — pilih berkas baru hanya untuk mengganti.</div>
+                            {% elif pengajuan.pic_npwp_file %}
+                            <div class="small text-success mt-1">&#10004; Dokumen NPWP sudah ada (<a href="{{ pengajuan.pic_npwp_file.url }}" target="_blank">lihat</a>) — pilih berkas baru hanya untuk mengganti.</div>
+                            {% endif %}
+                            <div class="form-text">Unggah kartu/surat keterangan NPWP. Nomor NPWP di atas harus sama dengan dokumen ini; akan dicocokkan petugas. Maks. 5 MB.</div>
                         </div>
                     </div>
 

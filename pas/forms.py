@@ -2,7 +2,7 @@ from django import forms
 from django.utils import timezone
 
 from .models import DaftarHitam, Layanan, Pengajuan
-from .services import normalisasi_nik
+from .services import normalisasi_nik, validasi_npwp
 
 
 class PengajuanForm(forms.ModelForm):
@@ -44,7 +44,12 @@ class PengajuanForm(forms.ModelForm):
                 attrs={"class": "form-control", "inputmode": "numeric"}
             ),
             "pic_npwp": forms.TextInput(
-                attrs={"class": "form-control", "inputmode": "numeric"}
+                attrs={
+                    "class": "form-control",
+                    "inputmode": "numeric",
+                    "maxlength": 20,
+                    "placeholder": "XX.XXX.XXX.X-XXX.XXX",
+                }
             ),
             "pic_no_hp": forms.TextInput(attrs={"class": "form-control"}),
             "pic_email": forms.EmailInput(attrs={"class": "form-control"}),
@@ -69,8 +74,20 @@ class PengajuanForm(forms.ModelForm):
         if user is not None and user.is_authenticated and not self.is_bound:
             self.initial.setdefault("pic_nomor_identitas", user.nomor_identitas)
 
+    def clean_pic_npwp(self):
+        npwp, error = validasi_npwp(self.cleaned_data.get("pic_npwp"))
+        if error:
+            raise forms.ValidationError(error)
+        return npwp
+
     def clean(self):
         cleaned = super().clean()
+        npwp = cleaned.get("pic_npwp")
+        nik = normalisasi_nik(cleaned.get("pic_nomor_identitas"))
+        if npwp and nik and (npwp == nik or npwp.lstrip("0") == nik.lstrip("0")):
+            self.add_error(
+                "pic_npwp", "NPWP tidak boleh sama dengan NIK / nomor identitas PIC."
+            )
         layanan = cleaned.get("layanan")
         jumlah_pendamping = cleaned.get("jumlah_pendamping") or 0
         if layanan:
